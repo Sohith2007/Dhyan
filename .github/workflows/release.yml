@@ -1,0 +1,67 @@
+name: Draft signed release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check tag matches version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^versionName=//p' version.properties | tr -d '\r')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v$version"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Run checks
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:lintRelease
+      - name: Build signed APK
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.DHYAN_KEYSTORE_BASE64 }}
+          DHYAN_KEYSTORE_PATH: ${{ runner.temp }}/dhyan-release.jks
+          DHYAN_KEYSTORE_PASSWORD: ${{ secrets.DHYAN_KEYSTORE_PASSWORD }}
+          DHYAN_KEY_ALIAS: ${{ secrets.DHYAN_KEY_ALIAS }}
+          DHYAN_KEY_PASSWORD: ${{ secrets.DHYAN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing DHYAN_KEYSTORE_BASE64}"
+          : "${DHYAN_KEYSTORE_PASSWORD:?Missing keystore password}"
+          : "${DHYAN_KEY_ALIAS:?Missing key alias}"
+          : "${DHYAN_KEY_PASSWORD:?Missing key password}"
+          trap 'rm -f "$DHYAN_KEYSTORE_PATH"' EXIT
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$DHYAN_KEYSTORE_PATH"
+          ./gradlew --no-daemon :app:assembleRelease
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+          mkdir -p release-assets
+          cp app/build/outputs/apk/release/app-release.apk "release-assets/Dhyan-$GITHUB_REF_NAME.apk"
+          cd release-assets
+          sha256sum *.apk > SHA256SUMS.txt
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --draft --title "Dhyan $GITHUB_REF_NAME" --generate-notes

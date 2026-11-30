@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dhyan</string>
+    <string name="accessibility_label">Dhyan Study Guard</string>
+    <string name="accessibility_description">Optional and off until you enable it. During focus, it inspects browser address bars, visible text and descriptions in supported video and social apps, and window layout to enforce study rules, detect Shorts and Reels, and block split screen. Processing stays on your phone.</string>
+</resources>
